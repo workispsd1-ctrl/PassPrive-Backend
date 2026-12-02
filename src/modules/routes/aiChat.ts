@@ -76,6 +76,7 @@ const TOOLS_DEFINITIONS: LLMToolDefinition[] = [
           },
           party_size: { type: "integer", minimum: 1, maximum: 20 },
           when: { type: "string", description: "tonight, tomorrow, or a specific date/time" },
+          area: { type: "string", description: "City, town, or area name mentioned by user (e.g. 'Mahebourg', 'Grand Baie', 'Floreal', 'Port Louis')" },
           near_me: { type: "boolean" },
           avoid_visited: { type: "boolean" },
           intent_text: {

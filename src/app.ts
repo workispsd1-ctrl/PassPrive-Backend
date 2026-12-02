@@ -34,6 +34,7 @@ import GiftEvents from "./modules/routes/giftEvents";
 import Cashback from "./modules/routes/cashback";
 import posIntegrationsRouter from "./modules/routes/posIntegrations";
 import aiChatRouter from "./modules/routes/aiChat";
+import menuOcrRouter from "./modules/routes/menuOcr";
 import { requestTelemetryMiddleware } from "./modules/middleware/requestTelemetry";
 import { rateLimitMiddleware } from "./modules/middleware/rateLimit";
 
@@ -111,6 +112,7 @@ app.use("/api/payments/mips/imn", (req, _res, next) => {
   );
   next();
 });
+app.use("/api/menu-ocr", express.json({ limit: "25mb" }), menuOcrRouter);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use((err: any, req: express.Request, _res: express.Response, next: express.NextFunction) => {

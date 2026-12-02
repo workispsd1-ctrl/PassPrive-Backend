@@ -69,6 +69,7 @@ export async function executeRecommendRestaurants(
     max_cost_for_two?: number;
     party_size?: number;
     when?: string;
+    area?: string;
     near_me?: boolean;
     avoid_visited?: boolean;
     intent_text?: string;
@@ -124,6 +125,15 @@ export async function executeRecommendRestaurants(
     query = query.ilike("city", session.city);
   }
 
+  // Filter by requested area/city extracted from natural language (e.g. "Mahebourg", "Grand Baie")
+  const requestedArea = (args.area || "").trim();
+  if (requestedArea) {
+    const safeArea = requestedArea.replace(/[,%()]/g, " ").trim();
+    if (safeArea) {
+      query = query.or(`city.ilike.%${safeArea}%,area.ilike.%${safeArea}%,full_address.ilike.%${safeArea}%`);
+    }
+  }
+
   // Budget filter with 20% grace threshold
   if (args.max_cost_for_two && args.max_cost_for_two > 0) {
     query = query.lte("cost_for_two", args.max_cost_for_two * 1.2);
@@ -142,7 +152,24 @@ export async function executeRecommendRestaurants(
 
   let validCandidates = (candidates || []).filter((c) => !excludeIds.has(c.restaurant_id));
 
-  // If thin results, apply relaxation ladder
+  // If thin results, apply relaxation ladder (area first, then budget_band)
+  if (validCandidates.length < 2 && requestedArea) {
+    relaxed.push("area");
+    let relaxedAreaQuery = supabase
+      .from("restaurant_search")
+      .select(
+        "restaurant_id, name, city, area, full_address, latitude, longitude, currency, cost_for_two, price_band, rating_avg, rating_count, bookings_30d, tag_keys, tag_weights, top_dishes, has_offer, is_active"
+      )
+      .eq("is_active", true);
+    if (args.max_cost_for_two && args.max_cost_for_two > 0) {
+      relaxedAreaQuery = relaxedAreaQuery.lte("cost_for_two", args.max_cost_for_two * 1.2);
+    } else if (args.budget_band) {
+      relaxedAreaQuery = relaxedAreaQuery.eq("price_band", args.budget_band.toLowerCase());
+    }
+    const { data: relaxedAreaData } = await relaxedAreaQuery.limit(40);
+    validCandidates = (relaxedAreaData || []).filter((c) => !excludeIds.has(c.restaurant_id));
+  }
+
   if (validCandidates.length < 2 && args.budget_band) {
     relaxed.push("budget_band");
     const { data: relaxedBudget } = await supabase

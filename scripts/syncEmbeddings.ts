@@ -11,7 +11,8 @@ async function main() {
 
   const { count: pendingCount, error } = await supabase
     .from("embedding_jobs")
-    .select("*", { count: "exact", head: true });
+    .select("restaurant_id", { count: "exact" })
+    .limit(1);
 
   if (error) {
     console.error("Error querying embedding_jobs queue:", error.message);

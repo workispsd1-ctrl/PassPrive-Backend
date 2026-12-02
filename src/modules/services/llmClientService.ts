@@ -42,7 +42,8 @@ export function getLLMConfig(): {
   model: string;
   endpoint: string;
 } {
-  const provider = (process.env.AI_RECOMMENDER_PROVIDER || "groq").toLowerCase() as LLMProvider;
+  const defaultProvider = process.env.GROQ_API_KEY ? "groq" : "openai";
+  const provider = (process.env.AI_RECOMMENDER_PROVIDER || defaultProvider).toLowerCase() as LLMProvider;
 
   if (provider === "groq") {
     return {
