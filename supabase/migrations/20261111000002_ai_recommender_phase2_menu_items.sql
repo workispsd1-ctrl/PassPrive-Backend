@@ -75,7 +75,7 @@ begin
       return 'dessert';
     elsif sub ~* '(drink|beverage|mocktail|cocktail|smoothie|coffee|tea|wine|beer|bar|juice|milkshake|soft|spirit|rum|gin|whisky)' then
       return 'drink';
-    elsif sub ~* '(side|bread|naan|roti|rice|fries|dip|sauce|extra|accompaniment)' then
+    elsif sub ~* '(side|bread|naan|roti|rice|fries|dip|sauce|extra|accompaniment|topping|add-on|addon|supplement|garnish)' then
       return 'side';
     end if;
   end if;
@@ -87,7 +87,7 @@ begin
     return 'dessert';
   elsif combined ~* '(drink|beverage|mocktail|cocktail|smoothie|coffee|tea|wine|beer|bar|juice|milkshake|soft|spirit|rum|gin|whisky)' then
     return 'drink';
-  elsif combined ~* '(side|bread|naan|roti|rice|fries|dip|sauce|extra|accompaniment)' then
+  elsif combined ~* '(side|bread|naan|roti|rice|fries|dip|sauce|extra|accompaniment|topping|add-on|addon|supplement|garnish)' then
     return 'side';
   else
     return 'main';

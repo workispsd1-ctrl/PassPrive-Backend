@@ -34,7 +34,7 @@ export interface MenuSection {
   id: string;
   name: string;
   description: string | null;
-  group?: "Kitchen" | "Bar";
+  group?: "Kitchen" | "Drink" | "Bar";
   subcategories: MenuSubcategory[];
   items: MenuItem[];
 }
@@ -59,15 +59,24 @@ const OCR_SCHEMA = {
         required: ["name", "group", "items"],
         properties: {
           name: { type: "string" },
-          group: { type: "string", enum: ["Kitchen", "Bar"] },
+          group: { type: "string", enum: ["Kitchen", "Drink", "Bar"] },
           items: {
             type: "array",
             items: {
               type: "object",
               additionalProperties: false,
-              required: ["name", "description", "price", "variants", "is_veg", "is_bestseller"],
+              required: [
+                "name",
+                "subsection",
+                "description",
+                "price",
+                "variants",
+                "is_veg",
+                "is_bestseller",
+              ],
               properties: {
                 name: { type: "string" },
+                subsection: { type: ["string", "null"] },
                 description: { type: ["string", "null"] },
                 price: { type: ["number", "null"] },
                 variants: {
@@ -93,15 +102,25 @@ const OCR_SCHEMA = {
   },
 };
 
-const OCR_SYSTEM_PROMPT = `You read restaurant menus (photos or PDFs, often in French or English, prices in Mauritian rupees MUR) and copy them accurately.
-Return every section in the order it appears, with every dish in that section in order.
-For each dish:
-- name: exact dish name as written (keep original language and spelling).
+const OCR_SYSTEM_PROMPT = `You read restaurant menus (photos or PDFs, often in French or English, prices in Mauritian rupees MUR / Rs) and copy them accurately.
+Return every top-level section in the order it appears, with every dish/item in that section in order.
+
+STRICT GROUPING RULES (Kitchen vs Drink vs Bar):
+- "Bar": ONLY alcoholic drinks (cocktails, wines, beers, spirits, rum, gin, whisky, liqueurs, shooters, alcoholic aperitifs).
+- "Drink": ONLY non-alcoholic drinks (coffee, espresso, latte, tea, matcha, chai, fresh juices, smoothies, milkshakes, slushies, kombucha, lemonade, soft drinks, water, mocktails).
+- "Kitchen": ALL food sections (starters, tapas, salads, burgers, wraps, pizzas, steaks, pasta, light lunches, desserts, waffles, extras/sauces).
+- If a single printed section mixes alcoholic and non-alcoholic drinks, SPLIT them into two separate sections: one with group "Bar" (e.g. "<Section> - Bar") and one with group "Drink" (e.g. "<Section> - Drinks").
+
+SUBSECTIONS & EXTRAS RULES:
+- subsection: If an item appears under a subsection heading inside a main section (e.g., "COFFEE LOVERS - HOT", "SLICE OF QUICHE", "BAGUETTES", "PANINIS", "EXTRAS", "EXTRA SAUCES", "BUILD YOUR OWN WAFFLES", "Planches", "Panier Gajak (12pc)", "Mini CroQ"), set subsection to that exact subsection heading. Otherwise set subsection to null.
+
+ITEM & PRICING RULES:
+- name: exact item name as written (keep original language and spelling).
 - description: printed description if present, else null.
-- price: plain number without currency symbol.
+- price: plain number without currency symbol. For add-on prices like "+Rs 20", extract 20.
+- Skip display-only notes that have no price (e.g. "Please see display").
 - variants: if a dish has sizes or options with separate prices (e.g. Small/Large, Half/Full, 6pc/12pc, Glass/Bottle), put them in variants with their prices and set price to null.
-- group: "Bar" for drinks sections (cocktails, wines, beers, soft drinks, juices, coffee, tea, spirits) and "Kitchen" for food.
-- is_veg: true only if clearly vegetarian (no meat or fish), false if meat or fish, null if unsure.
+- is_veg: true if clearly vegetarian or marked with a green vegetarian leaf icon, false if meat/fish/pork or marked with a pork/meat icon, null if unsure.
 - is_bestseller: true if marked as bestseller/chef's special/signature on the menu, else false.
 Do not invent dishes or prices. If the image/file is not a menu, set is_menu to false and return no sections.`;
 
@@ -124,6 +143,21 @@ function normalizeSectionsToPartnerShape(raw: any): { is_menu: boolean; sections
   const sections: MenuSection[] = (Array.isArray(raw?.sections) ? raw.sections : [])
     .slice(0, MAX_SECTIONS)
     .map((s: any): MenuSection => {
+      const subcatMap = new Map<string, MenuSubcategory>();
+      const subcategories: MenuSubcategory[] = [];
+
+      const getOrCreateSubcatId = (rawSub: unknown): string | null => {
+        const subName = cleanText(rawSub, 80).replace(/[:]+$/, "").trim();
+        if (!subName) return null;
+        const key = subName.toLowerCase();
+        const existing = subcatMap.get(key);
+        if (existing) return existing.id;
+        const created: MenuSubcategory = { id: `sub_${uid()}`, name: subName };
+        subcatMap.set(key, created);
+        subcategories.push(created);
+        return created.id;
+      };
+
       const items: MenuItem[] = (Array.isArray(s?.items) ? s.items : [])
         .slice(0, MAX_ITEMS)
         .map((i: any): MenuItem | null => {
@@ -146,6 +180,8 @@ function normalizeSectionsToPartnerShape(raw: any): { is_menu: boolean; sections
             ? Math.min(...variants.map((v) => v.price))
             : (basePrice as number);
 
+          const subcategoryId = getOrCreateSubcatId(i?.subsection);
+
           return {
             id: `itm_${uid()}`,
             name,
@@ -155,18 +191,21 @@ function normalizeSectionsToPartnerShape(raw: any): { is_menu: boolean; sections
             is_veg: i?.is_veg === true,
             is_bestseller: i?.is_bestseller === true,
             is_available: true,
-            subcategory_id: null,
+            subcategory_id: subcategoryId,
             image_urls: [],
           };
         })
         .filter((item: MenuItem | null): item is MenuItem => item !== null);
 
+      const group: "Kitchen" | "Drink" | "Bar" =
+        s?.group === "Bar" ? "Bar" : s?.group === "Drink" ? "Drink" : "Kitchen";
+
       return {
         id: `sec_${uid()}`,
         name: cleanText(s?.name, 80) || "Menu",
         description: null,
-        group: s?.group === "Bar" ? "Bar" : "Kitchen",
-        subcategories: [],
+        group,
+        subcategories,
         items,
       };
     })
@@ -303,22 +342,46 @@ async function callOpenAIVisionOcr(parts: Record<string, any>[]): Promise<{ is_m
 
 export function mergeMenuSections(existing: MenuSection[], incoming: MenuSection[]): MenuSection[] {
   const norm = (s: string) => s.trim().toLowerCase();
-  const out = existing.map((s) => ({ ...s, items: [...s.items] }));
+  const out = existing.map((s) => ({
+    ...s,
+    subcategories: [...(s.subcategories || [])],
+    items: [...s.items],
+  }));
 
   for (const sec of incoming) {
     const match = out.find(
       (x) => norm(x.name) === norm(sec.name) && (x.group || "Kitchen") === (sec.group || "Kitchen")
     );
     if (match) {
-      const existingNames = new Set(match.items.map((i) => norm(i.name)));
+      // Merge subcategories and build oldSubId -> targetSubId map
+      const subIdRemap = new Map<string, string>();
+      const existingSubByName = new Map(match.subcategories.map((sub) => [norm(sub.name), sub]));
+      for (const sub of sec.subcategories || []) {
+        const found = existingSubByName.get(norm(sub.name));
+        if (found) {
+          subIdRemap.set(sub.id, found.id);
+        } else {
+          match.subcategories.push(sub);
+          existingSubByName.set(norm(sub.name), sub);
+          subIdRemap.set(sub.id, sub.id);
+        }
+      }
+
+      const existingKeys = new Set(match.items.map((i) => `${norm(i.name)}|${i.subcategory_id || ""}`));
       for (const item of sec.items) {
-        if (!existingNames.has(norm(item.name))) {
-          match.items.push(item);
-          existingNames.add(norm(item.name));
+        const mappedSubId = item.subcategory_id ? subIdRemap.get(item.subcategory_id) || item.subcategory_id : null;
+        const key = `${norm(item.name)}|${mappedSubId || ""}`;
+        if (!existingKeys.has(key)) {
+          match.items.push({ ...item, subcategory_id: mappedSubId });
+          existingKeys.add(key);
         }
       }
     } else {
-      out.push({ ...sec, items: [...sec.items] });
+      out.push({
+        ...sec,
+        subcategories: [...(sec.subcategories || [])],
+        items: [...sec.items],
+      });
     }
   }
 
